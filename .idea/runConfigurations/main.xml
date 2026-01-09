@@ -10,7 +10,7 @@
       <env name="DB_URL" value="'sqlite:///posts.db'" />
     </envs>
     <option name="SDK_HOME" value="" />
-    <option name="SDK_NAME" value="Python 3.13 (day-69-starting-files-blog-with-users)" />
+    <option name="SDK_NAME" value="Python 3.13 virtualenv at C:\Users\omkar123\Downloads\BlogSite\.venv" />
     <option name="WORKING_DIRECTORY" value="C:\Users\omkar123\Downloads\day-69-starting-files-blog-with-users" />
     <option name="IS_MODULE_SDK" value="false" />
     <option name="ADD_CONTENT_ROOTS" value="true" />

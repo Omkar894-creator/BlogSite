@@ -1,1 +1,7 @@
-posts.db
+.env
+.venv/
+__pycache__/
+*.db
+instance/
+.idea/
+.vscode/

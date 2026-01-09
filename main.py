@@ -1,7 +1,10 @@
 from datetime import date
-
 import werkzeug
 import os
+from gtts import gTTS
+from bs4 import BeautifulSoup
+from io import BytesIO
+from flask import send_file
 from flask import Flask, abort, render_template, redirect, url_for, flash, request
 from flask_bootstrap import Bootstrap5
 from flask_ckeditor import CKEditor
@@ -12,21 +15,11 @@ from sqlalchemy.orm import relationship, DeclarativeBase, Mapped, mapped_column
 from sqlalchemy import Integer, String, Text
 from functools import wraps
 from werkzeug.security import generate_password_hash, check_password_hash
-from forms import CreatePostForm, RegisterForm, LoginForm, CommentForm
+from forms import CreatePostForm, RegisterForm, LoginForm, CommentForm, ContactForm
+from dotenv import load_dotenv
+load_dotenv()
 
 
-'''
-Make sure the required packages are installed: 
-Open the Terminal in PyCharm (bottom left). 
-
-On Windows type:
-python -m pip install -r requirements.txt
-
-On MacOS type:
-pip3 install -r requirements.txt
-
-This will install the packages from the requirements.txt for this project.
-'''
 
 def admin_only(f):
     @wraps(f)
@@ -52,7 +45,7 @@ gravatar = Gravatar(app,
                     use_ssl=False,
                     base_url=None)
 
-# TODO: Configure Flask-Login
+# Configure Flask-Login
 login_manager = LoginManager()
 login_manager.init_app(app)
 login_manager.login_view = 'login'
@@ -65,7 +58,8 @@ def load_user(user_id):
 class Base(DeclarativeBase):
     pass
 
-app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get("DB_URI", "sqlite:///posts.db")
+basedir = os.path.abspath(os.path.dirname(__file__))
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///' + os.path.join(basedir, 'instance', 'posts.db')
 db = SQLAlchemy(model_class=Base)
 db.init_app(app)
 
@@ -99,11 +93,19 @@ class Comment(db.Model):
     post_id: Mapped[str] = mapped_column(Integer, db.ForeignKey("blog_posts.id"))
     parent_post = relationship("BlogPost", back_populates="comments")
 
+class Contact(db.Model):
+    __tablename__ = "contact"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    email: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    phone: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    message: Mapped[str] = mapped_column(String(1000))
+
 with app.app_context():
     db.create_all()
 
 
-# TODO: Use Werkzeug to hash the user's password when creating a new user.
+# Use Werkzeug to hash the user's password when creating a new user.
 @app.route('/register', methods=["GET", "POST"])
 def register():
     form = RegisterForm()
@@ -130,7 +132,7 @@ def register():
     return render_template("register.html", form=form, logged_in=current_user.is_authenticated)
 
 
-# TODO: Retrieve a user from the database based on their email. 
+# Retrieve a user from the database based on their email.
 @app.route('/login', methods=["GET", "POST"])
 def login():
     form = LoginForm()
@@ -169,7 +171,7 @@ def get_all_posts():
     return render_template("index.html", all_posts=posts, logged_in=current_user.is_authenticated)
 
 
-# TODO: Allow logged-in users to comment on posts
+# Comment on post
 @app.route("/post/<int:post_id>", methods=['GET', 'POST'])
 @login_required
 def show_post(post_id):
@@ -190,11 +192,12 @@ def show_post(post_id):
 
     result = db.session.execute(db.select(Comment))
     comments = result.scalars().all()
+
     return render_template("post.html", post=requested_post, comment=comments, form=form, logged_in=current_user.is_authenticated)
 
 
-# TODO: Use a decorator so only an admin user can create a new post
-@app.route("/new-post", methods=["GET", "POST"])
+# Creates a new blog post
+@app.route('/new-post', methods = ['GET', 'POST'])
 @admin_only
 def add_new_post():
     form = CreatePostForm()
@@ -213,7 +216,7 @@ def add_new_post():
     return render_template("make-post.html", form=form)
 
 
-# TODO: Use a decorator so only an admin user can edit a post
+# Edit a given blog post
 @app.route("/edit-post/<int:post_id>", methods=["GET", "POST"])
 @admin_only
 def edit_post(post_id):
@@ -236,7 +239,36 @@ def edit_post(post_id):
     return render_template("make-post.html", form=edit_form, is_edit=True)
 
 
-# TODO: Use a decorator so only an admin user can delete a post
+@app.route("/get-audio/<int:post_id>")
+@login_required
+def get_audio(post_id):
+    try:
+        post = db.get_or_404(BlogPost, post_id)
+
+        # 1. Get pure text from blog body
+        soup = BeautifulSoup(post.body, "html.parser")
+        clean_text = soup.get_text().strip()
+
+        # 2. Generate speech using Google (No API key or warm-up needed)
+        tts = gTTS(text=clean_text, lang='en', slow=False)
+
+        # 3. Save to a byte buffer
+        buffer = BytesIO()
+        tts.write_to_fp(buffer)
+        buffer.seek(0)
+
+        # 4. Return as MP3
+        return send_file(
+            buffer,
+            mimetype="audio/mpeg",
+            as_attachment=False,
+            download_name=f"{post.title}.mp3"
+        )
+    except Exception as e:
+        print(f"gTTS Error: {e}")
+        return {"error": "Speech generation failed. Please try again."}, 500
+
+# Deletes a given post
 @app.route("/delete/<int:post_id>")
 @admin_only
 def delete_post(post_id):
@@ -251,10 +283,40 @@ def about():
     return render_template("about.html")
 
 
-@app.route("/contact")
+@app.route("/contact", methods=["GET", "POST"])
 def contact():
-    return render_template("contact.html")
+    form = ContactForm()
+    if form.validate_on_submit():
+        # 1. Get the email from the form
+        email_to_check = form.email.data
 
+        # 2. Correctly check if this email exists in the USER table
+        # We use .scalar() to get the actual user object or None
+        result = db.session.execute(db.select(User).where(User.email == email_to_check))
+        existing_user = result.scalar()
+
+        if existing_user:
+            flash("You've already signed up with that email, log in instead!")
+            return redirect(url_for('login'))  # Redirect to login is more helpful
+
+        # 3. If no user exists, create the Contact entry
+        try:
+            new_contact = Contact(
+                name=form.name.data,
+                email=form.email.data,
+                phone=form.phone.data,
+                message=form.message.data
+            )
+            db.session.add(new_contact)
+            db.session.commit()
+            return redirect(url_for('get_all_posts'))  # Redirect to home to show success
+
+        except Exception as e:
+            db.session.rollback()  # Undo any changes if an error occurs
+            print(f"Database Error: {e}")
+            flash("An error occurred while saving your details. Please try again.")
+
+    return render_template("contact.html", form=form)
 
 if __name__ == "__main__":
     app.run(debug=False, port=5002)

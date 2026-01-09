@@ -26,16 +26,74 @@
       <div class="col-md-10 col-lg-8 col-xl-7">
         {{ post.body|safe }}
         <!--TODO: Only show Edit Post button if user id is 1 (admin user) -->
-        <div class="d-flex justify-content-end mb-4">
+        <div class="d-flex justify-content-end mb-3">
           {% if current_user.id == 1: %}
           <a
             class="btn btn-primary float-right"
             href="{{url_for('edit_post', post_id=post.id)}}"
             >Edit Post</a
           >
+          <div class="d-flex justify-content-end mb-3">
+    <button id="listenBtn" class="btn btn-primary" onclick="playAudio({{ post.id }})">
+        🔊 Listen to Post
+    </button>
+    <p id="statusText" class="ms-2 mt-2 text-muted" style="display:none;">Generating audio...</p>
+</div>
+
           {% endif %}
         </div>
+<script>
+    let currentAudio = null;
 
+    async function playAudio(postId) {
+        const btn = document.getElementById("listenBtn");
+        const status = document.getElementById("statusText");
+
+        // Toggle: If audio is playing, stop it.
+        if (currentAudio && !currentAudio.paused) {
+            currentAudio.pause();
+            btn.innerText = "🔊 Listen to Post";
+            status.style.display = "none";
+            return;
+        }
+
+        btn.disabled = true;
+        btn.innerText = "⌛ Preparing...";
+        status.style.display = "block";
+        status.innerText = "Generating audio (this can take 20s for long posts)...";
+
+        try {
+            const response = await fetch(`/get-audio/${postId}`);
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(errorData.error || "Server error");
+            }
+
+            const blob = await response.blob();
+            const url = URL.createObjectURL(blob);
+
+            currentAudio = new Audio(url);
+            currentAudio.play();
+
+            btn.disabled = false;
+            btn.innerText = "🛑 Stop Listening";
+            status.innerText = "Now Playing...";
+
+            currentAudio.onended = () => {
+                btn.innerText = "🔊 Listen to Post";
+                status.style.display = "none";
+            };
+
+        } catch (err) {
+            console.error(err);
+            alert("Error: " + err.message);
+            btn.disabled = false;
+            btn.innerText = "🔊 Listen to Post";
+            status.style.display = "none";
+        }
+    }
+</script>
         <!-- Comments Area -->
         <!-- TODO: Add a CKEditor for commenting below -->
         {{ ckeditor.load() }}
@@ -62,5 +120,6 @@
     </div>
   </div>
 </article>
+
 
 {% include "footer.html" %}
